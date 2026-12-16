@@ -1,0 +1,1 @@
+CREATE INDEX carton_alert_acks_product_id_idx ON public.carton_alert_acks (product_id);

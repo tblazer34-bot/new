@@ -1,0 +1,97 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1796745411399,
+      "tag": "0000_create_inventory",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796746218205,
+      "tag": "0001_product_cartons_and_barcodes",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796804539081,
+      "tag": "0002_stock_counts_and_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796827054152,
+      "tag": "0003_product_shelf_location",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796827420002,
+      "tag": "0004_staff_approval_roles",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796827767629,
+      "tag": "0005_product_pictures",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796828204455,
+      "tag": "0006_product_category",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796829298070,
+      "tag": "0007_set_user_role",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796832450455,
+      "tag": "0008_category_list",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796835895561,
+      "tag": "0009_scanned_only_stock_counts",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796842413193,
+      "tag": "0010_component_carton_shelf_locations",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796843964340,
+      "tag": "0011_carton_alert_acknowledgements",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796843974398,
+      "tag": "0012_carton_alert_acks_product_index",
+      "breakpoints": true
+    }
+  ]
+}
