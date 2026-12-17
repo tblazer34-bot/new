@@ -4,8 +4,7 @@ import { shortageText } from "./carton-shortage";
 import { exportShelfLocation } from "./shelf-locations";
 import { formatBreakdown } from "./units";
 
-const GATEWAY = "https://connector-gateway.lovable.dev/google_sheets/v4";
-const SETTING_KEY = "google_sheet_id";
+const SHEETS_API = "https://sheets.googleapis.com/v4";
 const PAGE = 1000;
 
 type Db = SupabaseClient<Database>;
@@ -19,15 +18,78 @@ class SheetsError extends Error {
   }
 }
 
+// --- Google service-account authentication (works on Cloudflare Workers, no extra packages) ---
+let cachedToken: { value: string; expiresAt: number } | undefined;
+
+function base64Url(input: ArrayBuffer | string): string {
+  const bytes = typeof input === "string" ? new TextEncoder().encode(input) : new Uint8Array(input);
+  let binary = "";
+  for (const b of bytes) binary += String.fromCharCode(b);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+async function googleAccessToken(): Promise<string> {
+  const now = Math.floor(Date.now() / 1000);
+  if (cachedToken && cachedToken.expiresAt - 60 > now) return cachedToken.value;
+
+  const email = process.env["GOOGLE_SERVICE_ACCOUNT_EMAIL"];
+  const privateKey = process.env["GOOGLE_PRIVATE_KEY"]?.replace(/\\n/g, "\n");
+  if (!email || !privateKey) throw new Error("Google Sheets is not connected");
+
+  const pem = privateKey
+    .replace("-----BEGIN PRIVATE KEY-----", "")
+    .replace("-----END PRIVATE KEY-----", "")
+    .replace(/\s+/g, "");
+  const der = Uint8Array.from(atob(pem), (c) => c.charCodeAt(0));
+  const key = await crypto.subtle.importKey(
+    "pkcs8",
+    der,
+    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+
+  const header = base64Url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
+  const claims = base64Url(
+    JSON.stringify({
+      iss: email,
+      scope: "https://www.googleapis.com/auth/spreadsheets",
+      aud: "https://oauth2.googleapis.com/token",
+      iat: now,
+      exp: now + 3600,
+    }),
+  );
+  const signature = await crypto.subtle.sign(
+    "RSASSA-PKCS1-v1_5",
+    key,
+    new TextEncoder().encode(`${header}.${claims}`),
+  );
+  const assertion = `${header}.${claims}.${base64Url(signature)}`;
+
+  const response = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+      assertion,
+    }),
+  });
+  if (!response.ok) {
+    const text = await response.text();
+    console.error(`Google token request failed [${response.status}]: ${text}`);
+    throw new SheetsError(response.status, text);
+  }
+  const json = (await response.json()) as { access_token: string; expires_in: number };
+  cachedToken = { value: json.access_token, expiresAt: now + json.expires_in };
+  return json.access_token;
+}
+
 async function sheets<T>(path: string, body: unknown): Promise<T> {
-  const lovableKey = process.env["LOVABLE_API_KEY"];
-  const connectionKey = process.env["GOOGLE_SHEETS_API_KEY"];
-  if (!lovableKey || !connectionKey) throw new Error("Google Sheets is not connected");
-  const response = await fetch(`${GATEWAY}${path}`, {
+  const token = await googleAccessToken();
+  const response = await fetch(`${SHEETS_API}${path}`, {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${lovableKey}`,
-      "X-Connection-Api-Key": connectionKey,
+      Authorization: `Bearer ${token}`,
       "Content-Type": "application/json",
     },
     body: JSON.stringify(body),
@@ -38,18 +100,6 @@ async function sheets<T>(path: string, body: unknown): Promise<T> {
     throw new SheetsError(response.status, text);
   }
   return (await response.json()) as T;
-}
-
-async function createSpreadsheet(supabase: Db): Promise<string> {
-  const created = await sheets<{ spreadsheetId: string }>("/spreadsheets", {
-    properties: { title: "Stockroom inventory" },
-    sheets: [{ properties: { title: "Inventory" } }, { properties: { title: "Movements" } }],
-  });
-  const { error } = await supabase
-    .from("app_settings")
-    .upsert({ key: SETTING_KEY, value: created.spreadsheetId, updated_at: new Date().toISOString() });
-  if (error) throw error;
-  return created.spreadsheetId;
 }
 
 async function inventoryRows(supabase: Db): Promise<(string | number)[][]> {
@@ -127,26 +177,12 @@ async function write(id: string, inventory: unknown[][], movements: unknown[][])
 export type SheetSyncResult = { status: "synced"; url: string } | { status: "not_set_up" };
 
 /** Rewrites the Google Sheet with the current inventory and the latest movements. */
-export async function syncInventoryToSheet(supabase: Db, create: boolean): Promise<SheetSyncResult> {
-  const setting = await supabase
-    .from("app_settings")
-    .select("value")
-    .eq("key", SETTING_KEY)
-    .maybeSingle();
-  if (setting.error) throw setting.error;
-  let id = setting.data?.value;
-  if (!id) {
-    if (!create) return { status: "not_set_up" };
-    id = await createSpreadsheet(supabase);
-  }
+export async function syncInventoryToSheet(supabase: Db, _create: boolean): Promise<SheetSyncResult> {
+  // The sheet is a normal Google Sheet you own, shared with the service account (Editor).
+  // Its ID is set once as the GOOGLE_SHEET_ID environment variable. It needs two tabs: "Inventory" and "Movements".
+  const id = process.env["GOOGLE_SHEET_ID"];
+  if (!id) return { status: "not_set_up" };
   const [inventory, movements] = await Promise.all([inventoryRows(supabase), movementRows(supabase)]);
-  try {
-    await write(id, inventory, movements);
-  } catch (error) {
-    // The sheet was deleted in Google: start a fresh one when the user asked for an export.
-    if (!(error instanceof SheetsError) || error.status !== 404 || !create) throw error;
-    id = await createSpreadsheet(supabase);
-    await write(id, inventory, movements);
-  }
+  await write(id, inventory, movements);
   return { status: "synced", url: `https://docs.google.com/spreadsheets/d/${id}` };
 }
